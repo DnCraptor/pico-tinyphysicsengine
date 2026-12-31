@@ -17,8 +17,9 @@ kept in `programs/`.
 
 ## Requirements
 
-- Raspberry Pi Pico / another RP2040 board running **murmulator-os v0.5.2 or
-  newer** (M-API v27);
+- Raspberry Pi Pico / another RP2040 board running **murmulator-os v0.6.1 or
+  newer** (M-API v28); the same MEZ binaries also run under
+  **murmulator-os2** on RP2350;
 - a matching loadable video driver from the murmulator-os release:
   - VGA: `/MOS/vga.drv`, graphics mode **7** (320×240, 8 bpp, 256 colors);
   - HDMI: `/MOS/hdmi.drv`, graphics mode **2** (320×240, 4 bpp, 16 colors);
@@ -187,9 +188,16 @@ programs/                  original desktop test programs
 ```
 
 The port was compile-tested with Pico SDK 1.5.1 / ARM GCC 10.3.1 and converts
-cleanly to MEZ with the murmulator-os `elf2mez.py` tool. The original 64×64
-VGA build was run on an RP2040 board; the updated 160×120 default and the
-HDMI 4-bit path need a check on real hardware.
+cleanly to MEZ with the murmulator-os `elf2mez.py` tool.
+
+Hardware validation performed so far:
+
+- murmulator-os 0.6.1 on RP2040, VGA: `tpe_car` and `tpe_cubes` work;
+- murmulator-os2 on RP2350, HDMI: `tpe_car` and `tpe_cubes` work (using the
+  4-bit 16-color HDMI mode with palette mapping);
+- HDMI output on RP2040 murmulator-os currently has a general signal
+  instability that is being investigated separately in murmulator-os; it is
+  not specific to these applications.
 
 ## Original project
 
