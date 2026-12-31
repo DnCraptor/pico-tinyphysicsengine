@@ -222,8 +222,9 @@ architecture tag 17 (ARMv8-M mainline) and uses `sdiv`/`udiv` instructions.
 Hardware validation performed so far:
 
 - murmulator-os 0.6.1 on RP2040, VGA: `tpe_car` and `tpe_cubes` work;
-- murmulator-os2 on RP2350, HDMI: the earlier ARMv6-M MEZ build works; the
-  Cortex-M33 `pico2` build is compile-tested and awaits hardware validation;
+- murmulator-os2 on RP2350, HDMI: both the earlier ARMv6-M MEZ build and the
+  Cortex-M33 `pico2` build (native 320×240 grid, hardware `sdiv`/`udiv`)
+  work;
 - HDMI output on RP2040 murmulator-os currently has a general signal
   instability that is being investigated separately in murmulator-os; it is
   not specific to these applications.
