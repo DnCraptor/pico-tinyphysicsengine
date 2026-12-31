@@ -4,9 +4,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Low-resolution software framebuffer, upscaled to the 320x240 VGA mode. */
-#define MOS_SCREEN_WIDTH  64
-#define MOS_SCREEN_HEIGHT 64
+/* Internal software framebuffer, upscaled to 320x240.
+   Can be overridden at build time with -DTPE_MOS_WIDTH / -DTPE_MOS_HEIGHT. */
+#ifndef MOS_SCREEN_WIDTH
+#define MOS_SCREEN_WIDTH  160
+#endif
+
+#ifndef MOS_SCREEN_HEIGHT
+#define MOS_SCREEN_HEIGHT 120
+#endif
 
 typedef enum {
     MOS_BUTTON_LEFT = 0,

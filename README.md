@@ -19,9 +19,14 @@ kept in `programs/`.
 
 - Raspberry Pi Pico / another RP2040 board running **murmulator-os v0.5.2 or
   newer** (M-API v27);
-- VGA output with the `/MOS/vga.drv` driver from the murmulator-os release
-  (the built-in driver only supports text mode; the apps need graphics mode
-  **7 = 320×240, 8 bpp**);
+- a matching loadable video driver from the murmulator-os release:
+  - VGA: `/MOS/vga.drv`, graphics mode **7** (320×240, 8 bpp, 256 colors);
+  - HDMI: `/MOS/hdmi.drv`, graphics mode **2** (320×240, 4 bpp, 16 colors);
+  - TV/RGB: `/MOS/rgb.drv`, graphics mode **1** (320×240, 8 bpp; palette
+    consists of grayscale levels plus the 16 fixed text colors);
+
+  The built-in M-OS driver only supports text modes. The applications select
+  the first available graphics mode automatically (VGA 7 → HDMI 2 → RGB 1);
 - a NES/SNES gamepad on the Murmulator gamepad pins, or a PS/2 keyboard;
 - for building: Pico SDK 1.5.1, ARM GCC 10.3.1 (the versions used by
   murmulator-os), CMake 3.22+, Ninja and Python 3.
@@ -50,6 +55,25 @@ Make sure `PICO_SDK_PATH` and `PICO_TOOLCHAIN_PATH` point to the Pico SDK
 If this repository is placed inside `murmulator-os/apps/`, `MOS_ROOT` is
 detected automatically and can be omitted.
 
+### Internal resolution
+
+By default the engine renders at **160×120**, which gives a 2×2 screen-pixel
+grid on the 320×240 output. The internal resolution is a build-time option:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+    -DMOS_ROOT=../murmulator-os \
+    -DTPE_MOS_WIDTH=80 -DTPE_MOS_HEIGHT=60
+cmake --build build
+```
+
+- `160×120` (default) — 2×2 pixels per rendered pixel;
+- `80×60` or `64×64` — larger pixels, less CPU work;
+- up to `320×240` — native 1:1 output, visibly sharper, but slower on RP2040.
+
+Changing the resolution only affects the internal framebuffer; the output
+mode remains 320×240.
+
 The build produces:
 
 ```text
@@ -70,9 +94,16 @@ tpe_cubes
 tpe_car
 ```
 
-The application switches VGA to mode 7, draws into the 320×240×8 framebuffer
-and restores the previous text mode on exit. If mode 7 is unavailable, it
-prints an error and returns to the command prompt.
+The application tries VGA mode 7 (320×240×8), then HDMI mode 2
+(320×240×4) and then RGB mode 1 (320×240×8), draws into the selected
+framebuffer and restores the previous text mode on exit. If none of these
+modes is available, it prints an error and returns to the command prompt.
+
+HDMI note: stock murmulator-os HDMI has only the 4-bit 16-color graphics
+mode. On HDMI the RGB332 colors of the original demos are mapped to the
+nearest colors of the fixed 16-color HDMI palette. A 256-color HDMI mode
+would require extending the HDMI driver/kernel in murmulator-os; this
+repository only adapts the applications to the modes M-OS already provides.
 
 ### Controls
 
@@ -103,10 +134,13 @@ recommended for normal control.
 ## Implementation notes
 
 - The engine and demos run at a 30 Hz fixed simulation/render rate.
-- The internal framebuffer is 64×64 with 8-bit RGB332 colors, exactly like
-  the ESPboy demos. `mos_platform.c` upscales it to 320×240 using
-  nearest-neighbour scaling (5× horizontally, 3.75× vertically) and converts
-  RGB332 to the RGB222 format expected by the 8-bit VGA driver.
+- The internal framebuffer uses 8-bit RGB332 colors, as in the ESPboy demos;
+  its default size is 160×120 (configurable at build time). `mos_platform.c`
+  scales it to 320×240 with nearest-neighbour mapping. For 8-bit VGA RGB332
+  is converted to the RGB222 format expected by the driver. For 4-bit HDMI
+  it is mapped to the fixed 16-color palette and packed as two pixels per
+  byte; for 8-bit RGB it is mapped to the TV palette indices (grayscale +
+  16 fixed colors).
 - Input is read with `nespad_stat()` and `getch_now()`; timing uses
   `time_us_32()` and `vTaskDelay()`.
 - `tinyphysicsengine.h` and `small3dlib.h` are unchanged. The only new
@@ -130,8 +164,9 @@ programs/                  original desktop test programs
 ```
 
 The port was compile-tested with Pico SDK 1.5.1 / ARM GCC 10.3.1 and converts
-cleanly to MEZ with the murmulator-os `elf2mez.py` tool. Hardware testing on
-an RP2040 board still needs to be done.
+cleanly to MEZ with the murmulator-os `elf2mez.py` tool. The original 64×64
+VGA build was run on an RP2040 board; the updated 160×120 default and the
+HDMI 4-bit path need a check on real hardware.
 
 ## Original project
 

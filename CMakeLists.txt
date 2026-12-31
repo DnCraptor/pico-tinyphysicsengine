@@ -38,6 +38,12 @@ set(MOS_API_DIR "${MOS_ROOT}/api")
 
 include("${MOS_ROOT}/tools/mez.cmake")
 
+# Internal render resolution.  The default 160x120 gives 2x2 screen pixels per
+# rendered pixel on the 320x240 output.  For a slower/stronger pixel look use
+# 80x60 or 64x64; 320x240 gives one screen pixel per rendered pixel.
+set(TPE_MOS_WIDTH 160 CACHE STRING "Internal render width (max 320)")
+set(TPE_MOS_HEIGHT 120 CACHE STRING "Internal render height (max 240)")
+
 configure_file(memmap.ld.in memmap.ld @ONLY)
 
 function(add_tpe_app TARGET SOURCE)
@@ -54,6 +60,11 @@ function(add_tpe_app TARGET SOURCE)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/mos"
         "${MOS_API_DIR}"
+    )
+
+    target_compile_definitions(${TARGET} PRIVATE
+        MOS_SCREEN_WIDTH=${TPE_MOS_WIDTH}
+        MOS_SCREEN_HEIGHT=${TPE_MOS_HEIGHT}
     )
 
     pico_set_linker_script(${TARGET} "${CMAKE_CURRENT_BINARY_DIR}/memmap.ld")

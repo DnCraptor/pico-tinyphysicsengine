@@ -14,27 +14,40 @@
 
 #define MOS_OUTPUT_WIDTH  320u
 #define MOS_OUTPUT_HEIGHT 240u
-#define MOS_OUTPUT_MODE   7     /* vga.drv: 320x240, 8-bit RGB222 */
 #define MOS_FPS           30u
 #define MOS_FRAME_US      (1000000u / MOS_FPS)
 #define MOS_KEY_HOLD_US   180000u
+
+/* Video modes provided by the M-OS loadable drivers. */
+#define MODE_VGA_8BPP  7  /* vga.drv: 320x240, 8 bpp, RGB222 */
+#define MODE_HDMI_4BPP 2  /* hdmi.drv: 320x240, 4 bpp, 16 fixed colors */
+#define MODE_RGB_8BPP  1  /* rgb.drv: 320x240, 8 bpp, RGB222 */
 
 #define KEY_UP   17
 #define KEY_DOWN 18
 #define KEY_ESC  27
 
-_Static_assert(MOS_SCREEN_WIDTH * 5 == MOS_OUTPUT_WIDTH,
-    "the presenter expects a 64x64 internal screen");
-_Static_assert(MOS_SCREEN_HEIGHT == MOS_SCREEN_WIDTH,
-    "the presenter expects a square internal screen");
+_Static_assert(MOS_SCREEN_WIDTH > 0 && MOS_SCREEN_WIDTH <= MOS_OUTPUT_WIDTH,
+    "internal screen width is out of range");
+_Static_assert(MOS_SCREEN_HEIGHT > 0 && MOS_SCREEN_HEIGHT <= MOS_OUTPUT_HEIGHT,
+    "internal screen height is out of range");
 
 static uint8_t screen[MOS_SCREEN_WIDTH * MOS_SCREEN_HEIGHT];
 static uint8_t palette[256];
 static uint32_t expandedRow[MOS_OUTPUT_WIDTH / 4];
-static uint8_t yLut[MOS_OUTPUT_HEIGHT];
+static uint16_t xLut[MOS_OUTPUT_WIDTH];
+static uint16_t yLut[MOS_OUTPUT_HEIGHT];
+
+typedef enum {
+    VIDEO_KIND_VGA_RGB222 = 0, /* raw RGB222 bytes */
+    VIDEO_KIND_HDMI_4BIT,      /* packed nibbles, 16-color palette */
+    VIDEO_KIND_RGB_PALETTE     /* 8-bit indices into TV grayscale+CGA palette */
+} VideoKind;
 
 static uint8_t *videoBuffer;
 static int previousMode;
+static uint8_t videoBpp;
+static VideoKind videoKind;
 static bool videoActive;
 static uint32_t nextFrameUs;
 
@@ -52,45 +65,158 @@ static uint8_t rgb332ToMos(uint8_t c)
                      (c & 0x03u));
 }
 
+static void build8BitPalette(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < 256u; ++i)
+        palette[i] = rgb332ToMos((uint8_t)i);
+}
+
+/* Colors of indices 200..215 of the HDMI/TV drivers (video_text_colors). */
+static const uint8_t textColors[16][3] = {
+    { 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0xC4 },
+    { 0x00, 0xC4, 0x00 }, { 0x00, 0xC4, 0xC4 },
+    { 0xC4, 0x00, 0x00 }, { 0xC4, 0x00, 0xC4 },
+    { 0xC4, 0x7E, 0x00 }, { 0xC4, 0xC4, 0xC4 },
+    { 0x4E, 0x4E, 0x4E }, { 0x4E, 0x4E, 0xDC },
+    { 0x4E, 0xDC, 0x4E }, { 0x4E, 0xF3, 0xF3 },
+    { 0xDC, 0x4E, 0x4E }, { 0xF3, 0x4E, 0xF3 },
+    { 0xF3, 0xF3, 0x4E }, { 0xFF, 0xFF, 0xFF }
+};
+
+static uint32_t colorDistance(int32_t r, int32_t g, int32_t b,
+    int32_t cr, int32_t cg, int32_t cb)
+{
+    const int32_t dr = r - cr;
+    const int32_t dg = g - cg;
+    const int32_t db = b - cb;
+    return (uint32_t)(2 * dr * dr + 4 * dg * dg + db * db);
+}
+
+static void build4BitPalette(void)
+{
+    /* Fixed 16-color palette of hdmi.drv graphics mode 2. */
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0; i < 256u; ++i) {
+        const int32_t r = (int32_t)(((i >> 5) & 7u) * 255u / 7u);
+        const int32_t g = (int32_t)(((i >> 2) & 7u) * 255u / 7u);
+        const int32_t b = (int32_t)((i & 3u) * 85u);
+        uint32_t bestDistance = 0xFFFFFFFFu;
+        uint8_t bestIndex = 0u;
+
+        for (j = 0; j < 16u; ++j) {
+            const uint32_t distance = colorDistance(r, g, b,
+                textColors[j][0], textColors[j][1], textColors[j][2]);
+
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestIndex = (uint8_t)j;
+            }
+        }
+
+        palette[i] = bestIndex;
+    }
+}
+
+static void buildRgbPalette(void)
+{
+    /* rgb.drv mode 1 uses an 8-bit palette: 0..199 and 216..239 are
+       grayscale, 200..215 are the same 16 fixed text colors. */
+    uint32_t i;
+    uint32_t j;
+
+    for (i = 0; i < 256u; ++i) {
+        const int32_t r = (int32_t)(((i >> 5) & 7u) * 255u / 7u);
+        const int32_t g = (int32_t)(((i >> 2) & 7u) * 255u / 7u);
+        const int32_t b = (int32_t)((i & 3u) * 85u);
+        uint32_t bestDistance = 0xFFFFFFFFu;
+        uint8_t bestIndex = 0u;
+
+        for (j = 0; j < 240u; ++j) {
+            int32_t cr;
+            int32_t cg;
+            int32_t cb;
+            uint32_t distance;
+
+            if (j >= 200u && j < 216u) {
+                cr = textColors[j - 200u][0];
+                cg = textColors[j - 200u][1];
+                cb = textColors[j - 200u][2];
+            } else {
+                cr = (int32_t)j;
+                cg = (int32_t)j;
+                cb = (int32_t)j;
+            }
+
+            distance = colorDistance(r, g, b, cr, cg, cb);
+
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestIndex = (uint8_t)j;
+            }
+        }
+
+        palette[i] = bestIndex;
+    }
+}
+
+static bool tryVideoMode(int mode, uint8_t bpp, VideoKind kind)
+{
+    if (!graphics_set_mode(mode))
+        return false;
+
+    if (get_screen_width() == MOS_OUTPUT_WIDTH &&
+        get_screen_height() == MOS_OUTPUT_HEIGHT &&
+        get_screen_bitness() == bpp) {
+        uint8_t *buffer = get_buffer();
+
+        if (buffer) {
+            videoBuffer = buffer;
+            videoBpp = bpp;
+            videoKind = kind;
+            return true;
+        }
+    }
+
+    graphics_set_mode(previousMode);
+    return false;
+}
+
 bool mosInit(const char *appName)
 {
     const char *name = appName ? appName : "tpe";
     uint32_t i;
 
     previousMode = graphics_get_mode();
+    videoBuffer = 0;
+    videoBpp = 0;
 
-    if (!graphics_set_mode(MOS_OUTPUT_MODE)) {
-        printf("%s: cannot set VGA mode %u (320x240x8). "
-               "Use VGA output with /MOS/vga.drv from the M-OS release.\n",
-               name, (unsigned)MOS_OUTPUT_MODE);
-        return false;
-    }
-
-    if (get_screen_width() != MOS_OUTPUT_WIDTH ||
-        get_screen_height() != MOS_OUTPUT_HEIGHT ||
-        get_screen_bitness() != 8u) {
-        const unsigned w = (unsigned)get_screen_width();
-        const unsigned h = (unsigned)get_screen_height();
-        const unsigned b = (unsigned)get_screen_bitness();
-        graphics_set_mode(previousMode);
-        printf("%s: expected 320x240x8, got %ux%ux%u\n", name, w, h, b);
-        return false;
-    }
-
-    videoBuffer = get_buffer();
-    if (!videoBuffer) {
-        graphics_set_mode(previousMode);
-        printf("%s: graphics buffer is not available\n", name);
+    if (!tryVideoMode(MODE_VGA_8BPP, 8u, VIDEO_KIND_VGA_RGB222) &&
+        !tryVideoMode(MODE_HDMI_4BPP, 4u, VIDEO_KIND_HDMI_4BIT) &&
+        !tryVideoMode(MODE_RGB_8BPP, 8u, VIDEO_KIND_RGB_PALETTE)) {
+        printf("%s: no supported graphics mode. Expected VGA mode 7, "
+               "HDMI mode 2 (320x240x4) or RGB mode 1 (320x240x8); "
+               "load the matching /MOS/*.drv from the M-OS release.\n", name);
         return false;
     }
 
     graphics_set_con_pos(-1, -1);
 
-    for (i = 0; i < 256u; ++i)
-        palette[i] = rgb332ToMos((uint8_t)i);
+    if (videoKind == VIDEO_KIND_HDMI_4BIT)
+        build4BitPalette();
+    else if (videoKind == VIDEO_KIND_RGB_PALETTE)
+        buildRgbPalette();
+    else
+        build8BitPalette();
+
+    for (i = 0; i < MOS_OUTPUT_WIDTH; ++i)
+        xLut[i] = (uint16_t)((i * MOS_SCREEN_WIDTH) / MOS_OUTPUT_WIDTH);
 
     for (i = 0; i < MOS_OUTPUT_HEIGHT; ++i)
-        yLut[i] = (uint8_t)((i * MOS_SCREEN_HEIGHT) / MOS_OUTPUT_HEIGHT);
+        yLut[i] = (uint16_t)((i * MOS_SCREEN_HEIGHT) / MOS_OUTPUT_HEIGHT);
 
     for (i = 0; i < MOS_BUTTON_COUNT; ++i)
         keyUntilUs[i] = 0u;
@@ -144,25 +270,25 @@ void mosPresent(void)
         if ((int)sourceY != lastSourceY) {
             const uint8_t *source = screen + sourceY * MOS_SCREEN_WIDTH;
 
-            for (x = 0; x < MOS_SCREEN_WIDTH; ++x) {
-                const uint8_t color = palette[source[x]];
-                uint8_t *dst = row + x * 5u;
-
-                dst[0] = color;
-                dst[1] = color;
-                dst[2] = color;
-                dst[3] = color;
-                dst[4] = color;
-            }
+            for (x = 0; x < MOS_OUTPUT_WIDTH; ++x)
+                row[x] = palette[source[xLut[x]]];
 
             lastSourceY = (int)sourceY;
         }
 
-        {
+        if (videoBpp == 8u) {
             uint32_t *dst32 = (uint32_t *)(videoBuffer + y * MOS_OUTPUT_WIDTH);
 
             for (i = 0; i < MOS_OUTPUT_WIDTH / 4u; ++i)
                 dst32[i] = expandedRow[i];
+        } else {
+            /* hdmi.drv mode 2: 4 bits per pixel, low nibble is the left pixel. */
+            uint8_t *dst = videoBuffer + y * (MOS_OUTPUT_WIDTH / 2u);
+
+            for (x = 0; x < MOS_OUTPUT_WIDTH / 2u; ++x) {
+                dst[x] = (uint8_t)((row[x * 2u] & 0x0Fu) |
+                                   (row[x * 2u + 1u] << 4));
+            }
         }
     }
 }
