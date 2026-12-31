@@ -94,16 +94,39 @@ tpe_cubes
 tpe_car
 ```
 
-The application tries VGA mode 7 (320×240×8), then HDMI mode 2
-(320×240×4) and then RGB mode 1 (320×240×8), draws into the selected
-framebuffer and restores the previous text mode on exit. If none of these
-modes is available, it prints an error and returns to the command prompt.
+The application selects a graphics mode that fits the free M-OS heap:
 
-HDMI note: stock murmulator-os HDMI has only the 4-bit 16-color graphics
-mode. On HDMI the RGB332 colors of the original demos are mapped to the
-nearest colors of the fixed 16-color HDMI palette. A 256-color HDMI mode
-would require extending the HDMI driver/kernel in murmulator-os; this
-repository only adapts the applications to the modes M-OS already provides.
+1. VGA mode 7 (320×240, 8 bpp, RGB222) — when enough heap is available;
+2. VGA mode 6 (320×240, 4 bpp, 16 colors) — VGA fallback for low heap;
+3. HDMI mode 2 (320×240, 4 bpp, 16 colors);
+4. RGB/TV mode 1 (320×240, 8 bpp, palette indices) — when enough heap is
+   available.
+
+The heap check matters: asking the video driver for a buffer that does not
+fit can leave the display without a framebuffer. VGA mode 7 needs about
+82 KB of free heap, the 4-bit modes need about 44 KB, and RGB mode 1 needs
+about 82 KB. If no mode fits, the application prints an error and returns
+without switching video mode.
+
+On HDMI the RGB332 colors of the original demos are mapped to the nearest
+colors of the fixed 16-color HDMI palette. Stock murmulator-os HDMI has no
+8-bit mode; a 256-color HDMI mode would require extending the HDMI
+driver/kernel in murmulator-os; this repository only adapts the applications
+to the modes M-OS already provides.
+
+### Debug logging
+
+For diagnosing display or memory problems, configure a diagnostic build:
+
+```sh
+cmake -S . -B build-debug -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+    -DMOS_ROOT=../murmulator-os -DTPE_MOS_DEBUG_LOG=ON
+cmake --build build-debug
+```
+
+The debug build writes `/tpe_debug.txt` to the SD card: selected video mode,
+buffer size, code address, free heap and frame milestones. Normal builds do
+not write anything to the SD card.
 
 ### Controls
 

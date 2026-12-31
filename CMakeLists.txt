@@ -44,6 +44,8 @@ include("${MOS_ROOT}/tools/mez.cmake")
 set(TPE_MOS_WIDTH 160 CACHE STRING "Internal render width (max 320)")
 set(TPE_MOS_HEIGHT 120 CACHE STRING "Internal render height (max 240)")
 
+option(TPE_MOS_DEBUG_LOG "Write startup/video/frame diagnostics to /tpe_debug.txt on the SD card" OFF)
+
 configure_file(memmap.ld.in memmap.ld @ONLY)
 
 function(add_tpe_app TARGET SOURCE)
@@ -65,6 +67,7 @@ function(add_tpe_app TARGET SOURCE)
     target_compile_definitions(${TARGET} PRIVATE
         MOS_SCREEN_WIDTH=${TPE_MOS_WIDTH}
         MOS_SCREEN_HEIGHT=${TPE_MOS_HEIGHT}
+        TPE_MOS_DEBUG_LOG=$<BOOL:${TPE_MOS_DEBUG_LOG}>
     )
 
     pico_set_linker_script(${TARGET} "${CMAKE_CURRENT_BINARY_DIR}/memmap.ld")
