@@ -5,9 +5,15 @@
  * API header here avoids its preprocessing workarounds (for example the
  * "switch" macro) leaking into tinyphysicsengine.h and small3dlib.h.
  */
+#ifndef TPE_MOS_PLATFORM_PICO2
+#define TPE_MOS_PLATFORM_PICO2 0
+#endif
+
 #include "m-os-api.h"
+#if !TPE_MOS_PLATFORM_PICO2
 #include "m-os-api-math.h"
 #include "m-os-api-sdtfn.h"
+#endif
 #include "m-os-api-timer.h"
 
 #include "mos_platform.h"
